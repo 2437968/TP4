@@ -1,0 +1,127 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { RumForm } from '@/components/rum-form';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { deleteRum, getRum, updateRum } from '@/services/firebase-rest';
+import type { RumInput } from '@/types/rum';
+
+export default function EditRumScreen() {
+  const params = useLocalSearchParams<{ id?: string }>();
+  const id = typeof params.id === 'string' ? params.id : '';
+  const [rumInput, setRumInput] = useState<RumInput | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!id) {
+      setError('Identifiant du rhum manquant.');
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    void getRum(id)
+      .then((rum) => {
+        if (!active) return;
+        if (!rum) throw new Error('Rhum introuvable dans Firebase.');
+        const { id: _id, updatedAt: _updatedAt, ...input } = rum;
+        setRumInput(input);
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Chargement impossible.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => { active = false; };
+  }, [id]);
+
+  async function removeRum() {
+    if (!id) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await deleteRum(id);
+      router.replace('/inventory');
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : 'Suppression impossible.');
+      setDeleting(false);
+    }
+  }
+
+  function confirmDelete() {
+    if (Platform.OS === 'web') {
+      if (globalThis.confirm('Supprimer définitivement ce rhum ?')) void removeRum();
+      return;
+    }
+    Alert.alert('Supprimer ce rhum ?', 'Cette action est définitive.', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Supprimer', style: 'destructive', onPress: () => void removeRum() },
+    ]);
+  }
+
+  return <ThemedView style={styles.page}>
+    <SafeAreaView edges={['top']} style={styles.safe}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Pressable onPress={() => router.replace('/inventory')} hitSlop={10} style={({ pressed }) => [styles.backButton, pressed && { opacity: 0.65 }]}>
+          <ThemedText themeColor="textSecondary" type="smallBold">‹ Retour à l’inventaire</ThemedText>
+        </Pressable>
+
+        <View>
+          <ThemedText themeColor="textSecondary" type="small">Gestion de la bouteille</ThemedText>
+          <ThemedText type="subtitle">Modifier ou supprimer</ThemedText>
+        </View>
+
+        {loading ? <View style={styles.centerState}>
+          <ActivityIndicator color="#B23A48" size="large" />
+          <ThemedText themeColor="textSecondary">Chargement du rhum…</ThemedText>
+        </View> : null}
+
+        {error ? <View style={styles.errorBox}>
+          <ThemedText style={styles.errorText}>{error}</ThemedText>
+        </View> : null}
+
+        {!loading && rumInput ? <>
+          <View style={styles.formCard}>
+            <RumForm
+              initial={rumInput}
+              submitLabel="Enregistrer les modifications"
+              onSubmit={async (input) => {
+                await updateRum(id, input);
+                router.replace('/inventory');
+              }}
+            />
+          </View>
+
+          <Pressable
+            disabled={deleting}
+            onPress={confirmDelete}
+            android_ripple={{ color: '#B23A4830' }}
+            style={({ pressed }) => [styles.deleteButton, pressed && { opacity: 0.65 }, deleting && { opacity: 0.55 }]}>
+            <ThemedText type="smallBold" style={styles.deleteText}>
+              {deleting ? 'Suppression…' : 'Supprimer définitivement'}
+            </ThemedText>
+          </Pressable>
+        </> : null}
+      </ScrollView>
+    </SafeAreaView>
+  </ThemedView>;
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1 }, safe: { flex: 1 },
+  content: { width: '100%', maxWidth: 800, alignSelf: 'center', padding: 20, gap: 16, paddingBottom: 140 },
+  backButton: { alignSelf: 'flex-start', borderRadius: 12, borderWidth: 1, borderColor: '#B23A4830', paddingHorizontal: 12, paddingVertical: 8 },
+  centerState: { minHeight: 160, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  errorBox: { borderWidth: 1, borderColor: '#B23A48', borderRadius: 14, backgroundColor: '#B23A4812', padding: 14 },
+  errorText: { color: '#B23A48', fontWeight: '700' },
+  formCard: { borderRadius: 22, borderWidth: 1, borderColor: '#B23A4820', backgroundColor: '#FFFFFF', padding: 18, shadowOpacity: 0.08, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 3 },
+  deleteButton: { minHeight: 52, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#B23A48', borderRadius: 14, backgroundColor: '#B23A4808' },
+  deleteText: { color: '#B23A48' },
+});
